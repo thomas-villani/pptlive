@@ -11,8 +11,14 @@ It is **not** a new server. It is a thin packaging layer around the existing
   be installed and running; the server drives whatever deck the user has open,
   so there is **no `user_config`** (no workspace folder, no toggles).
 - `pyproject.toml` — declares the real published package as the dependency
-  (`pptlive[mcp]`). The `uv` runtime resolves and installs it on the user's
-  machine at install time, so nothing is bundled in the `.mcpb`.
+  (`pptlive[mcp]`), plus a direct `mcp>=1.2,<2` cap. The `uv` runtime installs
+  them on the user's machine at install time, so no code is bundled in the
+  `.mcpb`.
+- `uv.lock` — **generated, not checked in** (it is in `.gitignore`). It pins
+  every dependency to an exact version and hash, so an installed bundle keeps
+  running the versions it was released with instead of re-resolving against
+  whatever PyPI serves that day. The release workflow writes it after the PyPI
+  publish, because it has to pin the pptlive version that was just published.
 - `src/server.py` — a stable entry file that just imports and calls `main()`.
 
 **Windows only.** pptlive automates PowerPoint over COM (pywin32), so the
@@ -32,16 +38,28 @@ manifest's `compatibility.platforms` is `["win32"]`.
 Requires a Claude Desktop build with MCPB `uv`-runtime support (late-2025 or
 newer — the host manages Python and dependencies itself; no separate Python or
 `uv` install needed) and network access on first launch (the runtime resolves
-`pptlive[mcp]` from PyPI). As an alternative to the bundle, `pptlive
+the locked dependencies from PyPI). As an alternative to the bundle, `pptlive
 install-mcp` writes the same server entry straight into a client's config file.
 
 ## Rebuilding
 
 ```bash
 npm install -g @anthropic-ai/mcpb   # one-time
+uv lock                              # writes uv.lock; pins the newest pptlive on PyPI
 mcpb validate manifest.json
 mcpb pack . pptlive.mcpb             # from this dir (bare `mcpb pack` names it mcpb.mcpb)
 ```
+
+Don't skip `uv lock`: a bundle packed without `uv.lock` still works, but it
+resolves fresh on each install. A local `.venv/` that `uv` may create here is
+excluded by `.mcpbignore`.
+
+## Why `mcp` is capped below 2
+
+The server imports `mcp.server.fastmcp`, which `mcp` 2.0 removed (FastMCP became
+`MCPServer`). pptlive releases up to 0.9.0 declared an uncapped `mcp>=1.2`, so
+their bundles broke on a fresh install once 2.0 shipped. The cap is repeated in
+this `pyproject.toml` so the bundle is safe whichever pptlive release it pulls.
 
 ## Versioning
 
