@@ -35,9 +35,8 @@ jobs:
             echo "::error::Tag '$GITHUB_REF_NAME' does not match pyproject version '$version'. Bump the version in pyproject.toml or retag."
             exit 1
           fi
-          # The .mcpb bundle pins the same version in two files; we keep them in
-          # sync by hand (no bumpversion wiring yet), so guard against shipping a
-          # stale-versioned bundle.
+          # The .mcpb bundle pins the same version in two files (bump-my-version
+          # keeps them in sync); guard against shipping a stale-versioned bundle.
           mcpb_manifest=$(python -c "import json; print(json.load(open('mcpb/manifest.json'))['version'])")
           mcpb_pyproject=$(python -c "import tomllib; print(tomllib.load(open('mcpb/pyproject.toml','rb'))['project']['version'])")
           echo "mcpb manifest version:  $mcpb_manifest"
@@ -58,27 +57,6 @@ jobs:
           name: dist
           path: dist/
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-
-      - name: Build the .mcpb bundle
-        # Package the built-in MCP server as a .mcpb for one-click install in
-        # Claude Desktop. The bundle only declares `pptlive[mcp]` as a dependency
-        # (resolved by uv on the user's machine at install time), so packing here
-        # before the PyPI publish is fine. Pin the CLI for reproducible releases.
-        run: |
-          npm install -g @anthropic-ai/mcpb@2.1.2
-          mcpb validate mcpb/manifest.json
-          mcpb pack mcpb pptlive.mcpb
-
-      # Kept out of the `dist` artifact on purpose: PyPI rejects non-wheel/sdist
-      # files, and the github-release job attaches this separately.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mcpb
-          path: pptlive.mcpb
-
   pypi-publish:
     needs: build
     runs-on: ubuntu-latest
@@ -97,8 +75,73 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
-  github-release:
+  # Packed AFTER the PyPI publish, on purpose: the bundle ships a `uv.lock`, and
+  # that lock has to pin the pptlive release this tag just published. Without a
+  # lock the uv runtime resolves fresh on every user's machine, so a breaking
+  # release of any dependency reaches installed bundles at once (mcp 2.0 did
+  # exactly that: it removed `mcp.server.fastmcp`).
+  mcpb:
     needs: pypi-publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.17"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Lock the bundle against the just-published release
+        # `mcpb/pyproject.toml` requires `pptlive[mcp]>=<tag>`, so the resolve
+        # fails until PyPI's index serves the new version; retry until it does.
+        # The lock is universal, so resolving on Linux still records the
+        # Windows-only pywin32 wheels.
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for attempt in $(seq 1 30); do
+            if uv lock --refresh --directory mcpb; then
+              break
+            fi
+            if [ "$attempt" = 30 ]; then
+              echo "::error::pptlive $tag never became resolvable from PyPI."
+              exit 1
+            fi
+            echo "pptlive $tag not on the index yet (attempt $attempt); retrying in 20s"
+            sleep 20
+          done
+          locked() { grep -A1 "^name = \"$1\"$" mcpb/uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p'; }
+          echo "locked pptlive: $(locked pptlive)"
+          echo "locked mcp:     $(locked mcp)"
+          if [ "$(locked pptlive)" != "$tag" ]; then
+            echo "::error::mcpb/uv.lock pins pptlive $(locked pptlive), expected $tag."
+            exit 1
+          fi
+          case "$(locked mcp)" in
+            1.*) ;;
+            *) echo "::error::mcpb/uv.lock pins mcp $(locked mcp); the server needs mcp 1.x."; exit 1 ;;
+          esac
+
+      - name: Build the .mcpb bundle
+        # Package the built-in MCP server as a .mcpb for one-click install in
+        # Claude Desktop. Pin the CLI for reproducible releases.
+        run: |
+          npm install -g @anthropic-ai/mcpb@2.1.2
+          mcpb validate mcpb/manifest.json
+          mcpb pack mcpb pptlive.mcpb
+          unzip -l pptlive.mcpb | grep -q ' uv.lock$' || { echo "::error::uv.lock is missing from the packed bundle."; exit 1; }
+
+      # Kept out of the `dist` artifact on purpose: PyPI rejects non-wheel/sdist
+      # files, and the github-release job attaches this separately.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mcpb
+          path: pptlive.mcpb
+
+  github-release:
+    needs: mcpb
     runs-on: ubuntu-latest
     permissions:
       contents: write   # to create the Release and upload assets

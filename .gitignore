@@ -15,6 +15,10 @@ site/
 # Built MCPB bundles (produced by `mcpb pack`; attached to releases, not checked in)
 *.mcpb
 
+# The bundle's lockfile is generated at release time, after the PyPI publish (it
+# pins the just-published pptlive, so a checked-in copy would always be stale)
+mcpb/uv.lock
+
 # Spike harness scratch state (scripts/undo_test.py)
 scripts/.undo_test_state.json
 

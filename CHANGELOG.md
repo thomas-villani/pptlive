@@ -5,6 +5,26 @@ All notable changes to **pptlive** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The MCP server failed to start on a fresh install** (the `.mcpb` bundle in
+  Claude Desktop, or a new `pip install "pptlive[mcp]"`). The `[mcp]` extra
+  declared an uncapped `mcp>=1.2`, and `mcp` 2.0 removed the `mcp.server.fastmcp`
+  module the server imports (FastMCP was renamed to `MCPServer`), so the import
+  raised `ModuleNotFoundError`. The extra is now `mcp>=1.2,<2`; the 1.x line is
+  still maintained upstream. If you are stuck on an affected install, run
+  `pip install "mcp<2"`.
+
+### Changed
+
+- **The `.mcpb` bundle now ships a `uv.lock`**, so an installed bundle runs the
+  exact dependency versions it was released with rather than re-resolving on
+  each user's machine. The release workflow generates the lock after the PyPI
+  publish (it pins the just-published pptlive) and packs the bundle then. The
+  bundle's own `pyproject.toml` repeats the `mcp<2` cap.
+
 ## [0.9.0] — 2026-08-31
 
 Feedback round from a Claude Code session using pptlive in another project

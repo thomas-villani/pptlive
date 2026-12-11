@@ -55,16 +55,19 @@ Changelog = "https://github.com/thomas-villani/pptlive/releases"
 # pulls in the official Model Context Protocol SDK and exposes the `pptlive-mcp`
 # stdio server for Claude Desktop and other MCP clients. CLI-only users never
 # pay for it. `mcp` is also folded into `dev` so the test suite exercises it.
+# Capped below 2: mcp 2.0 renamed FastMCP to MCPServer and removed
+# `mcp.server.fastmcp`, which `pptlive/mcp/server.py` imports. Lift the cap only
+# together with that migration. The 1.x line is still maintained.
 [project.optional-dependencies]
 mcp = [
-    "mcp>=1.2",
+    "mcp>=1.2,<2",
 ]
 dev = [
     "pytest>=8",
     "pytest-mock>=3.12",
     "ruff>=0.8",
     "mypy>=1.13",
-    "mcp>=1.2",
+    "mcp>=1.2,<2",
     "bump-my-version>=0.28",
 ]
 
