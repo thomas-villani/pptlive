@@ -241,10 +241,17 @@ in `deck.edit()` for the one-Ctrl-Z fence (the user's view doesn't move).
 `add(name, *, before_slide=None)` / `rename` / `delete(*, delete_slides=False)` /
 `move` edit them by 1-based section index. [`HeadersFooters`](#pptlive.HeadersFooters)
 is a shared wrapper mounted at two scopes — `slide.headers_footers` (a per-slide
-override) and `deck.master.headers_footers` (the deck-wide default every slide
-inherits) — with `read()` plus `set_footer` / `set_slide_number` / `set_date`.
-A footer / date text reads back as `None` while that element is hidden (PowerPoint
-only exposes the text on a visible element), and setting text auto-shows it.
+override) and `deck.master.headers_footers` (deck-wide) — with `read()` plus
+`set_footer` / `set_slide_number` / `set_date`. A footer / date text reads back
+as `None` while that element is hidden, and setting text auto-shows it.
+
+A **master-scope set means "Apply to All"**: PowerPoint does not propagate a
+master headers/footers change to existing slides (and a slide added later inherits
+from its *layout*, not the master), so by default the setters also write every
+layout and every existing slide, and the result carries `applied_to_slides`.
+Title-layout slides are skipped when showing an element while the master's
+`display_on_title_slide` is off. Pass `apply_to_all=False` to write the master
+alone.
 
 ::: pptlive.SectionCollection
 

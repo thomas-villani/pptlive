@@ -163,11 +163,13 @@ class Master:
     @property
     def headers_footers(self) -> HeadersFooters:
         """The deck-wide footer / slide-number / date defaults (the master scope —
-        the per-slide override is `Slide.headers_footers`). See
+        the per-slide override is `Slide.headers_footers`). A set here fans out
+        to every layout + existing slide by default ("Apply to All"); pass
+        `apply_to_all=False` to write the master alone. See
         `_headersfooters.HeadersFooters`.
         """
         with _com.translate_com_errors():
-            return HeadersFooters(self.com.HeadersFooters)
+            return HeadersFooters(self.com.HeadersFooters, deck_com=self._deck.com)
 
     def _level_dict(self, level_com: Any, level: int) -> dict[str, Any]:
         f = level_com.Font

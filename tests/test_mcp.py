@@ -1650,6 +1650,7 @@ def test_batch_stops_on_first_error(fake_powerpoint: Any) -> None:
     )
     assert out["ok"] is False
     assert out["count"] == 2  # stopped after the failure; third never ran
+    assert out["submitted"] == 3  # ...which `submitted` makes obvious
     assert out["results"][1]["ok"] is False
     assert out["results"][1]["error"] == "not_found"
     # The body was never touched.

@@ -1219,15 +1219,28 @@ def _edit_set_headers_footers(deck: Presentation, p: dict[str, Any]) -> dict[str
     )
     scope = "slide" if p.get("slide") is not None else "master"
     hf = _headers_footers_for(deck, p.get("slide"))
+    # Master scope fans out to every layout + existing slide by default ("Apply
+    # to All") — a bare master write shows on no existing slide. `apply_to_all`
+    # on a slide-scoped call is a clean invalid_args (ValueError, pre-COM).
+    all_kw = {"apply_to_all": p.get("apply_to_all")}
+    if scope == "slide" and p.get("apply_to_all"):
+        raise ValueError("apply_to_all is deck-wide only; drop `slide` or drop `apply_to_all`")
+    last: dict[str, Any] = {}
     if any(p.get(k) is not None for k in footer_keys):
-        hf.set_footer(text=p.get("footer_text"), visible=p.get("footer_visible"))
+        last = hf.set_footer(text=p.get("footer_text"), visible=p.get("footer_visible"), **all_kw)
     if p.get("slide_number_visible") is not None:
-        hf.set_slide_number(bool(p["slide_number_visible"]))
+        last = hf.set_slide_number(bool(p["slide_number_visible"]), **all_kw)
     if any(p.get(k) is not None for k in date_keys):
-        hf.set_date(
-            visible=p.get("date_visible"), text=p.get("date_text"), fmt=p.get("date_format")
+        last = hf.set_date(
+            visible=p.get("date_visible"),
+            text=p.get("date_text"),
+            fmt=p.get("date_format"),
+            **all_kw,
         )
-    return {"ok": True, "scope": scope, "slide": p.get("slide"), "headers_footers": hf.read()}
+    out = {"ok": True, "scope": scope, "slide": p.get("slide"), "headers_footers": hf.read()}
+    if scope == "master":
+        out["applied_to_slides"] = last.get("applied_to_slides", 0)
+    return out
 
 
 @edit_op(EditOp.TABLE_ADD_ROW)

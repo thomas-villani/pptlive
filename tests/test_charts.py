@@ -363,3 +363,60 @@ def test_cli_chart_recolor_text(fake_powerpoint) -> None:  # type: ignore[no-unt
     info = _json(result)
     assert info["color"] == "#FFFFFF"
     assert "chart_area" in info["recolored"]
+
+
+# -- the 2026-12-14 smoke-test round: a failed chart add must not leave an orphan
+
+
+def test_add_chart_bad_series_creates_nothing(deck) -> None:  # type: ignore[no-untyped-def]
+    # Regression: data was validated only inside set_data, i.e. AFTER AddChart2 —
+    # so a malformed request raised but left a default-data chart behind.
+    shapes = deck.slides[3].shapes
+    before = len(shapes)
+    with pytest.raises(ValueError, match="not a number"):
+        shapes.add_chart("column", ["A", "B"], {"Revenue": [1, "oops"]})
+    with pytest.raises(ValueError, match="values but there are"):
+        shapes.add_chart("column", ["A", "B"], {"Revenue": [1]})
+    with pytest.raises(ValueError, match=r"series must be \{name: \[values\]\}"):
+        shapes.add_chart("column", ["A", "B"], ["Revenue", "Cost"])
+    assert len(shapes) == before
+
+
+def test_add_chart_accepts_list_of_series_objects(deck) -> None:  # type: ignore[no-untyped-def]
+    # The shape Chart.read() returns (and the one an agent reaches for first).
+    ch = deck.slides[3].shapes.add_chart(
+        "column", ["1950s", "1960s"], [{"name": "Avg BPM", "values": [170, 130]}]
+    )
+    info = ch.chart.read()
+    assert info["categories"] == ["1950s", "1960s"]
+    assert info["series"] == [{"name": "Avg BPM", "values": [170.0, 130.0]}]
+    # ...so a read round-trips straight back into a write.
+    ch.chart.set_data(info["categories"], info["series"])
+    assert ch.chart.read()["series"] == info["series"]
+
+
+def test_series_object_missing_key_names_the_shape(deck) -> None:  # type: ignore[no-untyped-def]
+    ch = deck.slides[3].shapes.add_chart("column").chart
+    with pytest.raises(ValueError, match="needs both 'name' and 'values'"):
+        ch.set_data(["A"], [{"name": "X"}])
+    with pytest.raises(ValueError, match="values must be a list of numbers"):
+        ch.set_data(["A"], {"X": "12"})
+
+
+def test_add_chart_com_failure_discards_the_half_built_chart(  # type: ignore[no-untyped-def]
+    deck, monkeypatch
+) -> None:
+    # A data write that fails AFTER creation (a COM failure — bad input is refused
+    # earlier) must not leave the chart behind holding an open data grid.
+    from pptlive._charts import Chart
+    from pptlive.exceptions import PptliveError
+
+    def boom(self, categories, series):  # type: ignore[no-untyped-def]
+        raise PptliveError("embedded Excel went away")
+
+    monkeypatch.setattr(Chart, "set_data", boom)
+    shapes = deck.slides[3].shapes
+    before = len(shapes)
+    with pytest.raises(PptliveError, match="went away"):
+        shapes.add_chart("column", ["A"], {"X": [1]})
+    assert len(shapes) == before

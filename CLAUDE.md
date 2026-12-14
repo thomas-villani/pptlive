@@ -523,6 +523,25 @@ anchor — shape/cell/notes — via the `Anchor._autofit_com_shape` hook; a
 exec passthrough + a non-fatal `warnings` entry when explicit sizes land under
 shrink autofit without it.
 
+**The Claude Desktop smoke-test round (2026-12-14).** An MCP-driven smoke test
+(`pptlive-issues.md`), pinned by `scripts/desktop_smoke_spike.py`. (1) **Chart
+orphan** — `add_chart` validated data inside `set_data`, i.e. *after* `AddChart2`,
+so a bad `series` raised but left a default-data chart; `validate_chart_data` now
+gates both, a post-create failure runs `_discard_chart`, and `series` accepts the
+`[{name, values}]` list `Chart.read()` returns. (2) **Master headers/footers are
+not inherited** — the spike showed `SlideMaster.HeadersFooters` reaches *no*
+existing slide, and a new slide inherits from its **layout** (the master's footer
+text never arrives). So a master-scope set is "Apply to All": master + every
+layout + every existing slide (`apply_to_all`, default on; `applied_to_slides` in
+the result; title slides skipped while `DisplayOnTitleSlide` is off). (3) The
+`-2147483648` "mixed" sentinel is `None` in fill/line reads, with no fake color on
+an invisible/mixed fill or line. (4) Master reads return a hidden element's text
+where a slide raises — the read gates on visibility. (5) `submitted` on batch
+summaries. Verified, no change: an unsaved deck's `Name` tracks its title-slide
+title (`FullName` is stable and `doc=` already matches it). Process lesson: live
+chart probes are **not safe to run concurrently** with another agent driving the
+same PowerPoint — the embedded-Excel grid is a single shared resource.
+
 ## Constants are pinned to the typelib — don't hand-transcribe (learned the hard way)
 
 `tests/test_typelib_parity.py` checks every `constants.py` `IntEnum` against the live

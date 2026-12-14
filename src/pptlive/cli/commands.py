@@ -4167,6 +4167,13 @@ def master_set_background(ctx: click.Context, deck: Presentation, color: str) ->
     emit(info, as_text=not ctx.obj["as_json"], text=_fmt_master_read(info))
 
 
+def _master_hf_result(hf: dict[str, Any]) -> dict[str, Any]:
+    """Lift `applied_to_slides` out of a master-scope set's read into the envelope."""
+    hf = dict(hf)
+    applied = hf.pop("applied_to_slides", 0)
+    return {"ok": True, "scope": "master", "applied_to_slides": applied, "headers_footers": hf}
+
+
 @master.command(name="headers-footers")
 @_deck_command
 def master_headers_footers(ctx: click.Context, deck: Presentation) -> None:
@@ -4180,17 +4187,29 @@ def master_headers_footers(ctx: click.Context, deck: Presentation) -> None:
     "--text", "text", default=None, help="Footer text (setting it auto-shows the footer)."
 )
 @click.option("--show/--hide", "visible", default=None, help="Show or hide the footer.")
+@click.option(
+    "--apply-to-all/--master-only",
+    "apply_to_all",
+    default=True,
+    help="Also apply to every layout + existing slide (default), or the master alone.",
+)
 @_deck_command
 def master_set_footer(
-    ctx: click.Context, deck: Presentation, text: str | None, visible: bool | None
+    ctx: click.Context,
+    deck: Presentation,
+    text: str | None,
+    visible: bool | None,
+    apply_to_all: bool,
 ) -> None:
-    """Set the deck-wide default footer (master)."""
+    """Set the deck-wide footer (master + every layout + existing slide)."""
     if text is None and visible is None:
         raise click.UsageError("master set-footer requires --text and/or --show/--hide")
     with deck.edit("CLI: set master footer"):
-        hf = deck.master.headers_footers.set_footer(text=text, visible=visible)
+        hf = deck.master.headers_footers.set_footer(
+            text=text, visible=visible, apply_to_all=apply_to_all
+        )
     emit(
-        {"ok": True, "scope": "master", "headers_footers": hf},
+        _master_hf_result(hf),
         as_text=not ctx.obj["as_json"],
         text=_fmt_hf(hf),
     )
@@ -4198,13 +4217,21 @@ def master_set_footer(
 
 @master.command(name="slide-number")
 @click.option("--show/--hide", "visible", default=True, help="Show or hide the slide number.")
+@click.option(
+    "--apply-to-all/--master-only",
+    "apply_to_all",
+    default=True,
+    help="Also apply to every layout + existing slide (default), or the master alone.",
+)
 @_deck_command
-def master_slide_number(ctx: click.Context, deck: Presentation, visible: bool) -> None:
-    """Show or hide the deck-wide auto slide number (master)."""
+def master_slide_number(
+    ctx: click.Context, deck: Presentation, visible: bool, apply_to_all: bool
+) -> None:
+    """Show or hide the deck-wide auto slide number (master + layouts + slides)."""
     with deck.edit("CLI: master slide number"):
-        hf = deck.master.headers_footers.set_slide_number(visible)
+        hf = deck.master.headers_footers.set_slide_number(visible, apply_to_all=apply_to_all)
     emit(
-        {"ok": True, "scope": "master", "headers_footers": hf},
+        _master_hf_result(hf),
         as_text=not ctx.obj["as_json"],
         text=_fmt_hf(hf),
     )
@@ -4220,17 +4247,30 @@ def master_slide_number(ctx: click.Context, deck: Presentation, visible: bool) -
     help="Auto-updating date format (PpDateTimeFormat int).",
 )
 @click.option("--show/--hide", "visible", default=None, help="Show or hide the date.")
+@click.option(
+    "--apply-to-all/--master-only",
+    "apply_to_all",
+    default=True,
+    help="Also apply to every layout + existing slide (default), or the master alone.",
+)
 @_deck_command
 def master_set_date(
-    ctx: click.Context, deck: Presentation, text: str | None, fmt: int | None, visible: bool | None
+    ctx: click.Context,
+    deck: Presentation,
+    text: str | None,
+    fmt: int | None,
+    visible: bool | None,
+    apply_to_all: bool,
 ) -> None:
-    """Set the deck-wide default date placeholder (master)."""
+    """Set the deck-wide date placeholder (master + layouts + slides)."""
     if text is None and fmt is None and visible is None:
         raise click.UsageError("master set-date requires --text, --format, and/or --show/--hide")
     with deck.edit("CLI: set master date"):
-        hf = deck.master.headers_footers.set_date(visible=visible, text=text, fmt=fmt)
+        hf = deck.master.headers_footers.set_date(
+            visible=visible, text=text, fmt=fmt, apply_to_all=apply_to_all
+        )
     emit(
-        {"ok": True, "scope": "master", "headers_footers": hf},
+        _master_hf_result(hf),
         as_text=not ctx.obj["as_json"],
         text=_fmt_hf(hf),
     )
@@ -4531,6 +4571,7 @@ def exec_script(
             "ok": ok,
             "label": label,
             "atomic": not no_atomic,
+            "submitted": len(script["ops"]),
             "count": len(results),
             "results": results,
         }

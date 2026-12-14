@@ -1121,8 +1121,6 @@ def apply_pattern_fill(
 # (scripts/effects_spike.py) confirmed all four round-trip; the props below are
 # the verified-clean ones.
 
-_TRANSPARENCY_SENTINEL = -2147483648  # default/unset Transparency reads this
-
 
 def _is_none_effect(value: Any) -> bool:
     return isinstance(value, str) and value.strip().lower() == "none"
@@ -1202,6 +1200,28 @@ def apply_effect(
         _apply_reflection(com_shape, reflection)
 
 
+def _discard_chart(shape: Shape) -> None:
+    """Best-effort teardown of a chart whose data write failed mid-creation.
+
+    Closes the embedded workbook if it is open (reading `ChartData.Workbook` on a
+    grid that is *not* open raises — which is fine, there is nothing to close) and
+    deletes the half-built shape. Never raises: the caller is already propagating
+    the real error.
+    """
+    try:
+        com_shape = shape.com
+    except Exception:  # noqa: BLE001 - nothing resolvable left to clean up
+        return
+    try:
+        com_shape.Chart.ChartData.Workbook.Close()
+    except Exception:  # noqa: BLE001 - grid not open / server already gone
+        pass
+    try:
+        com_shape.Delete()
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+
+
 def _gradient_stops(fill: Any) -> list[dict[str, Any]] | None:
     """`[{color, position}]` for a gradient fill's stops, sorted by position; None if unreadable."""
     try:
@@ -1242,8 +1262,12 @@ def _fill_to_dict(com_shape: Any) -> dict[str, Any] | None:
         "type": fill_type_name(_safe(lambda: int(fill.Type), None)),
         "color": _safe(lambda: color_hex_or_none(fill.ForeColor.RGB), None),
         "visible": _safe(lambda: is_true(fill.Visible), None),
-        "transparency": _safe(lambda: round(float(fill.Transparency), 3), None),
+        "transparency": _transparency(fill),
     }
+    if out["visible"] is False or out["type"] == "mixed":
+        # An invisible or "mixed" (placeholder / chart / SmartArt) fill reports a
+        # meaningless default ForeColor (#FFFFFF / #000000) — never echo it.
+        out["color"] = None
     if out["type"] == "gradient":
         out["gradient_style"] = gradient_style_name(_safe(lambda: int(fill.GradientStyle), None))
         out["stops"] = _gradient_stops(fill)
@@ -1274,11 +1298,14 @@ def _line_to_dict(com_shape: Any) -> dict[str, Any] | None:
     color = _safe(lambda: color_hex_or_none(line.ForeColor.RGB), None)
     if visible is None and color is None:
         return None  # a `.Line` that serves nothing (a table) — no border to report
+    weight = _unset_to_none(_safe(lambda: float(line.Weight), None))
     out: dict[str, Any] = {
-        "color": color,
-        "weight": _safe(lambda: float(line.Weight), None),
+        # An invisible line, or one whose weight is the "mixed" sentinel (a
+        # placeholder / chart / SmartArt), reports a meaningless default ForeColor.
+        "color": None if (visible is False or weight is None) else color,
+        "weight": weight,
         "visible": visible,
-        "transparency": _safe(lambda: round(float(line.Transparency), 3), None),
+        "transparency": _transparency(line),
         "dash": dash_style_name(_safe(lambda: int(line.DashStyle), None)),
     }
     begin = arrowhead_style_name(_safe(lambda: int(line.BeginArrowheadStyle), None))
@@ -1354,12 +1381,22 @@ def _effects_to_dict(com_shape: Any) -> dict[str, Any] | None:
     return out or None
 
 
-def _transparency(effect: Any) -> float | None:
-    """Read an effect's `.Transparency`, mapping the unset sentinel to None."""
-    raw = _safe(lambda: float(effect.Transparency), None)
-    if raw is None or int(raw) == _TRANSPARENCY_SENTINEL:
+def _unset_to_none(raw: float | None) -> float | None:
+    """Map Office's "mixed / undefined" sentinel (`-2147483648`, INT_MIN) to None.
+
+    Placeholders, charts, and SmartArt report it for `Line.Weight` and
+    `Fill`/`Line.Transparency` (pinned live, `scripts/desktop_smoke_spike.py` E1);
+    a real weight or transparency is never negative, so any negative reads as unset.
+    """
+    if raw is None or raw < 0:
         return None
-    return round(raw, 3)
+    return raw
+
+
+def _transparency(effect: Any) -> float | None:
+    """Read a fill / line / effect `.Transparency`, mapping the unset sentinel to None."""
+    raw = _unset_to_none(_safe(lambda: float(effect.Transparency), None))
+    return None if raw is None else round(raw, 3)
 
 
 def _hyperlink_to_dict(com_shape: Any) -> dict[str, Any] | None:
@@ -3295,11 +3332,29 @@ class ShapeCollection:
         top = _DEFAULT_TOP if top is None else float(top)
         width = _DEFAULT_CHART_WIDTH if width is None else float(width)
         height = _DEFAULT_CHART_HEIGHT if height is None else float(height)
-        with _com.translate_com_errors():
-            self._com_collection.AddChart2(_CHART_DEFAULT_STYLE, type_int, left, top, width, height)
-            shape = self._added()
+        from ._charts import validate_chart_data
+
         if categories is not None and series is not None:
-            shape.chart.set_data(categories, series)
+            # Refuse malformed data BEFORE AddChart2: a chart created ahead of a
+            # failing data write was left behind as an orphan on default data.
+            validate_chart_data(categories, series)
+        with _com.translate_com_errors():
+            com_chart = self._com_collection.AddChart2(
+                _CHART_DEFAULT_STYLE, type_int, left, top, width, height
+            )
+            # By stable Id, not "last by Count": an empty content placeholder
+            # captures a chart the way it captures a picture (#49).
+            shape = self._resolved(com_chart)
+        if categories is not None and series is not None:
+            try:
+                shape.chart.set_data(categories, series)
+            except BaseException:
+                # The data write failed after the chart exists (a COM failure —
+                # bad input was refused above). Don't leave a half-built chart
+                # holding an open data grid: an open grid blocks the *next* chart
+                # ("The chart data grid is already open"). Close it, drop the shape.
+                _discard_chart(shape)
+                raise
         return shape
 
     def _resolve_smartart_layout(self, kind: str) -> Any:
