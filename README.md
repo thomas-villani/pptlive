@@ -327,7 +327,7 @@ pptlive comment delete --slide 2 --index 1       # takes its replies too
 pptlive section list                             # named slide spans (deck structure)
 pptlive section add --name "Appendix" --before-slide 9   # rename/move/delete too
 pptlive slide  set-footer --slide 2 --text "Confidential" # per-slide footer/slide-number/date
-pptlive master set-footer --text "Confidential"           # deck-wide default
+pptlive master set-footer --text "Confidential"           # deck-wide: master + layouts + every slide
 
 pptlive snapshot [--slides 2-4] [--max-dim 1000] [--width 1280 --height 720]  # one PNG per slide — the whole-deck vision read
 pptlive save                                     # persist to the existing file (explicit)

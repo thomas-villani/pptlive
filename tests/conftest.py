@@ -2222,6 +2222,7 @@ class _FakeCustomLayout:
     def __init__(self, name: str, placeholders: list[_FakeShape] | None = None) -> None:
         self.Name = name
         self.Shapes = SimpleNamespace(Placeholders=_FakePlaceholders(placeholders or []))
+        self.HeadersFooters = _FakeHeadersFooters(is_master=True)
 
 
 class _FakeCustomLayouts:
@@ -2379,6 +2380,8 @@ class _FakeSlide:
         self.SlideID = slide_id
         self.Shapes = _FakeShapes(shapes)
         self.CustomLayout = _FakeCustomLayout(layout_name, layout_placeholders)
+        # Legacy PpSlideLayout int: 1 = ppLayoutTitle, else a generic text layout.
+        self.Layout = 1 if layout_name == "Title Slide" else 2
         self._notes_text = notes_text
         self.NotesPage = _FakeNotesPage(notes_text)
         self.Comments = _FakeCommentCollection(comments)

@@ -292,7 +292,9 @@ def ppt_read(
       inline object) enables rules, sets tolerances, overrides severities. Each
       fixable finding's `fix` is the exact op `ppt_edit` op="regularize" would run.
 
-    `doc` targets a presentation by name (default: the active one)."""
+    `doc` targets a presentation by `name` or `path` from op="status" (default: the
+    active one). Prefer `path` for an unsaved deck: its `name` follows the title-slide
+    title and so changes mid-session, while `path` stays put."""
     with _mcp_errors(), attach() as ppt:
         return _read_core(
             ppt,
@@ -378,6 +380,7 @@ def ppt_edit(
     date_visible: bool | None = None,
     date_text: str | None = None,
     date_format: int | None = None,
+    apply_to_all: bool | None = None,
     list_type: Literal["bulleted", "numbered", "none"] | None = None,
     bullet_char: str | None = None,
     slide: int | None = None,
@@ -408,7 +411,7 @@ def ppt_edit(
     visible: bool | None = None,
     chart_type: str | None = None,
     categories: list[str] | None = None,
-    series: dict[str, list[float]] | None = None,
+    series: dict[str, list[float]] | list[dict[str, Any]] | None = None,
     smartart_kind: str | None = None,
     nodes: list[Any] | None = None,
     left: float | None = None,
@@ -562,14 +565,18 @@ def ppt_edit(
       `slide_number_visible`, `date_visible` / `date_text` (a fixed date) /
       `date_format` (a raw PpDateTimeFormat int for an auto-updating date — mutually
       exclusive with `date_text`). Setting footer/date text auto-shows it. Pass
-      `slide` for a per-slide override; omit it to set the master default for every
-      inheriting slide.
+      `slide` for a per-slide override; omit it for the whole deck — PowerPoint's
+      "Apply to All": the master, every layout (what new slides inherit), and every
+      existing slide (title slides skipped while the master's "don't show on title
+      slide" is set). The reply's `applied_to_slides` says how many slides changed.
+      `apply_to_all=False` writes the master alone (existing slides unchanged).
 
     Shapes (create on `slide`; move/resize/delete/order/tag by `anchor_id`):
     - "shape_add": add `kind`="textbox" (with `text`), "shape" (autoshape via
       `shape_type`, e.g. "star", optional `text`), "picture" (`path`, optional
       `alt_text`), "table" (`rows`+`cols`), "chart" (`chart_type`, optional
-      `categories`+`series`), or "smartart" (`smartart_kind` e.g. "process"/
+      `categories`+`series` — `series` is {name: [values]} or a list of
+      {"name", "values"} objects, validated before the chart is created), or "smartart" (`smartart_kind` e.g. "process"/
       "cycle"/"orgchart", optional `nodes`). Optional `left`/`top`/`width`/`height`;
       textbox/shape also take `fill_color`/`line_color` (hex or "none") + `line_width`,
       plus the text-frame knobs listed under "shape_set_text_frame" below. **A new
@@ -713,7 +720,8 @@ def ppt_edit(
       `weight` (points), `dash`, and `visible` (force on/off) — at least one
       required. `rows`/`cols` select the region exactly like table_set_fill.
     - "chart_set_type": change chart kind to `chart_type` (e.g. "line"/"pie"/"bar").
-    - "chart_set_data": replace `categories` + `series` (a {name:[values]} map).
+    - "chart_set_data": replace `categories` + `series` (a {name:[values]} map, or
+      the [{"name", "values"}] list ppt_read op="chart" returns).
       Series are plotted in insertion order; note bar charts render series
       bottom-to-top, so the first series sits at the bottom (Excel/PowerPoint
       convention, not a reorder).
@@ -832,6 +840,7 @@ def ppt_edit(
         "date_visible": date_visible,
         "date_text": date_text,
         "date_format": date_format,
+        "apply_to_all": apply_to_all,
         "list_type": list_type,
         "bullet_char": bullet_char,
         "slide": slide,
@@ -1096,7 +1105,9 @@ def ppt_batch(
     False to force the polite snap-back; leave unset to take the `PPTLIVE_VIEW_FOLLOW`
     env default. A deliberate `render navigate` / `show` op always wins over follow.
 
-    Returns `{"ok": <all succeeded>, "atomic", "count", "results": [...]}` where each
+    Returns `{"ok": <all succeeded>, "atomic", "submitted", "count", "results": [...]}`
+    (`submitted` = commands sent, `count` = commands that ran — they differ when
+    `stop_on_error` cut the batch short) where each
     result is `{"index", "tool", "op", "ok", "result"}` on success or
     `{..., "ok": false, "error": <category>, "message"}` on failure (same category
     tokens as the other tools' ToolErrors). When `embed` surfaces images, the reply
@@ -1133,6 +1144,7 @@ def ppt_batch(
         summary = {
             "ok": all(r["ok"] for r in results),
             "atomic": atomic,
+            "submitted": len(commands),
             "count": len(results),
             "results": results,
         }

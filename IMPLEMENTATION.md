@@ -1524,6 +1524,24 @@ pinned by one net-zero spike (`scripts/gh_feedback_spike.py`) and fixed:
 
 ---
 
+## Claude Desktop smoke-test round — SHIPPED (2026-12-14)
+
+From `pptlive-issues.md` (an MCP-driven smoke test); pinned by
+`scripts/desktop_smoke_spike.py` (net-zero, own scratch deck).
+
+- [x] Chart add validates data **before** `AddChart2`; a post-create data failure
+      closes the workbook + deletes the shape; `series` accepts `[{name, values}]`.
+- [x] Master-scope headers/footers = "Apply to All" (master + layouts + slides),
+      `apply_to_all` opt-out, `applied_to_slides` in the result.
+- [x] `-2147483648` sentinel → `null` in fill/line reads; no fake color on an
+      invisible/mixed fill or line.
+- [x] Master headers/footers read nulls hidden text; `submitted` on batch summaries.
+- No change needed (verified live): `word_wrap`-only `set_text_frame` leaves
+  `AutoSize` untouched; an unsaved deck's `Name` follows its title-slide title but
+  `doc=` already matches `FullName` (the stable `path` in `status`).
+- Still open: charts/tables captured by an empty content placeholder ignore the
+  requested geometry (#56).
+
 ## Open questions (from spec.md — resolve, don't guess)
 
 1. ~~**Name.**~~ **Resolved: `pptlive`.** The whole Bootstrap + v0 tree

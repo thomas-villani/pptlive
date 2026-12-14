@@ -349,6 +349,8 @@ with deck.edit("Organize"):
     deck.sections.rename(2, "Appendix")               # · deck.sections.move(2, 1) · deck.sections.delete(2) keeps slides
     # footer / slide-number / date — per-slide override OR deck-wide via deck.master.headers_footers
     deck.slides[5].headers_footers.set_footer(text="Confidential")   # auto-shows; set_slide_number(True); set_date(text=.. | fmt=14)
+    deck.master.headers_footers.set_slide_number(True)   # deck-wide = "Apply to All": master + layouts + every existing slide
+                                                         # (returns applied_to_slides; apply_to_all=False = master only, shows on no existing slide)
 hf = deck.slides[5].headers_footers.read()            # {footer:{visible,text}, slide_number:{visible}, date:{...}}; text reads None while hidden
 ```
 

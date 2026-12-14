@@ -594,7 +594,9 @@ Notes:
 - `--kind picture` requires `--path`; `--kind table` requires `--rows`/`--cols`;
   `--kind chart` needs both `--categories` and `--series`.
 - `--categories` takes a JSON array or a comma-separated list. `--series` takes
-  a JSON object `{"name":[values]}` or an array of `[name,[values]]`.
+  a JSON object `{"name":[values]}`, an array of `[name,[values]]`, or an array
+  of `{"name":…,"values":[…]}` objects (what `chart read` returns). The data is
+  validated before the chart is created, so a bad `--series` adds nothing.
 - `--fill` / `--line` (textbox/shape only) take a `#RRGGBB` hex or `none`
   (transparent fill / no border); `--line-width` is the border weight in points.
 - Every shape read carries `fill` and `line` (`{color, visible[, weight]}`); a
@@ -1292,8 +1294,10 @@ formatting option.
 
 The master also carries the deck's **default** headers / footers — the same four
 verbs as the `slide` group (`headers-footers` / `set-footer` / `slide-number` /
-`set-date`), but setting the deck-wide default every slide inherits unless it has
-its own per-slide override:
+`set-date`), applied deck-wide. PowerPoint does not push a master change onto
+existing slides, so by default these also write every layout and every existing
+slide (PowerPoint's "Apply to All"; the reply's `applied_to_slides` is the count).
+Pass `--master-only` to touch the master alone:
 
 ```bash
 pptlive master headers-footers                       # read the deck defaults
@@ -1497,7 +1501,7 @@ Each result entry carries its `index`, `tool`, `op`, `ok`, and either the op's
 `result` payload or an `error` token + `message`:
 
 ```json
-{"ok": true, "label": "Build Q3 slide", "atomic": true, "count": 3,
+{"ok": true, "label": "Build Q3 slide", "atomic": true, "submitted": 3, "count": 3,
  "results": [
    {"index": 0, "tool": "edit", "op": "slide_add",      "ok": true, "result": {"index": 4, "id": 261}},
    {"index": 1, "tool": "edit", "op": "write",          "ok": true, "result": {"ok": true, "anchor_id": "ph:4:title"}},

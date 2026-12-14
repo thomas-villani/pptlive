@@ -40,8 +40,13 @@ if TYPE_CHECKING:
 
 # A series spec accepted by set_data / add_chart: either a name->values mapping
 # (the common case; insertion-ordered) or an ordered sequence of (name, values)
-# pairs (when names repeat or order must be explicit).
-SeriesInput = Mapping[str, Sequence[float]] | Sequence[tuple[str, Sequence[float]]]
+# pairs (when names repeat or order must be explicit), or a sequence of
+# {"name", "values"} mappings (the shape `Chart.read()` returns).
+SeriesInput = (
+    Mapping[str, Sequence[float]]
+    | Sequence[tuple[str, Sequence[float]]]
+    | Sequence[Mapping[str, Any]]
+)
 
 
 def _safe_close(wb: Any) -> None:
@@ -82,21 +87,51 @@ def _sheet_ref(name: str) -> str:
     return "'" + name.replace("'", "''") + "'"
 
 
+_SERIES_SHAPE_HINT = (
+    'series must be {name: [values]} (e.g. {"Revenue": [10, 20]}), '
+    'a list of {"name": ..., "values": [...]} objects, or a list of (name, values) pairs'
+)
+
+
 def _normalize_series(series: SeriesInput) -> list[tuple[str, list[float]]]:
     """Coerce a SeriesInput into an ordered `list[(name, [float, ...])]`.
 
-    Raises a `ValueError` naming the offending series and value when a value is
-    not numeric (before any COM), instead of a bare `float()` message that
-    doesn't say which series it came from.
+    Accepts a name->values mapping, an ordered sequence of `(name, values)` pairs,
+    or a sequence of `{"name": ..., "values": [...]}` mappings — the shape
+    `Chart.read()` returns, so a read round-trips into a write.
+
+    Raises a `ValueError` (before any COM) naming the expected shape when the
+    input is none of those, and naming the offending series and value when a value
+    is not numeric — instead of a bare `float()` message that doesn't say which
+    series it came from.
     """
-    items: list[tuple[str, Sequence[float]]]
+    items: list[tuple[Any, Any]] = []
     if isinstance(series, Mapping):
         items = list(series.items())
+    elif isinstance(series, (str, bytes)) or not isinstance(series, Sequence):
+        raise ValueError(f"{_SERIES_SHAPE_HINT}; got {type(series).__name__}")
     else:
-        items = [(name, values) for name, values in series]
+        for entry in series:
+            if isinstance(entry, Mapping):
+                if "name" not in entry or "values" not in entry:
+                    raise ValueError(
+                        f"{_SERIES_SHAPE_HINT}; a series object needs both "
+                        f"'name' and 'values', got keys {sorted(map(str, entry))}"
+                    )
+                items.append((entry["name"], entry["values"]))
+            elif (
+                isinstance(entry, Sequence)
+                and not isinstance(entry, (str, bytes))
+                and len(entry) == 2
+            ):
+                items.append((entry[0], entry[1]))
+            else:
+                raise ValueError(f"{_SERIES_SHAPE_HINT}; got entry {entry!r}")
     out: list[tuple[str, list[float]]] = []
     for name, values in items:
         sname = str(name)
+        if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
+            raise ValueError(f"series {sname!r} values must be a list of numbers, got {values!r}")
         floats: list[float] = []
         for v in values:
             try:
@@ -105,6 +140,33 @@ def _normalize_series(series: SeriesInput) -> list[tuple[str, list[float]]]:
                 raise ValueError(f"series {sname!r} value {v!r} is not a number") from None
         out.append((sname, floats))
     return out
+
+
+def validate_chart_data(
+    categories: Sequence[str], series: SeriesInput
+) -> tuple[list[str], list[tuple[str, list[float]]]]:
+    """Normalize + validate chart data **before any COM**; `(categories, series)`.
+
+    The single gate shared by `Chart.set_data` and `ShapeCollection.add_chart`, so
+    a malformed request is refused before `AddChart2` creates anything (a chart
+    created ahead of a failing data write was left behind as an orphan holding
+    PowerPoint's default data). Raises `ValueError` for a bad series shape, a
+    non-numeric value, empty inputs, or a series/category length mismatch.
+    """
+    if isinstance(categories, (str, bytes)) or not isinstance(categories, Sequence):
+        raise ValueError(f"categories must be a list of labels, got {categories!r}")
+    cats = [str(c) for c in categories]
+    norm = _normalize_series(series)
+    if not cats:
+        raise ValueError("set_data requires at least one category")
+    if not norm:
+        raise ValueError("set_data requires at least one series")
+    for name, values in norm:
+        if len(values) != len(cats):
+            raise ValueError(
+                f"series {name!r} has {len(values)} values but there are {len(cats)} categories"
+            )
+    return cats, norm
 
 
 class Chart:
@@ -205,8 +267,9 @@ class Chart:
         """Replace the chart's data with `categories` × `series`.
 
         `categories` are the X-axis labels; `series` is a name->values mapping
-        (e.g. `{"Revenue": [10, 20, 30]}`) or an ordered sequence of
-        `(name, values)` pairs. Series are written — and plotted — in insertion
+        (e.g. `{"Revenue": [10, 20, 30]}`), an ordered sequence of
+        `(name, values)` pairs, or a list of `{"name", "values"}` mappings (what
+        `read()` returns). Series are written — and plotted — in insertion
         order (note bar charts render series bottom-to-top by Excel/PowerPoint
         convention, so the first series sits at the bottom; this is a render
         order, not a reorder of the data). Every series must have exactly
@@ -218,17 +281,7 @@ class Chart:
         values, point `SetSourceData` at the exact range (string form), and close
         the workbook. See the module docstring for why no Excel Table is used.
         """
-        cats = [str(c) for c in categories]
-        norm = _normalize_series(series)
-        if not cats:
-            raise ValueError("set_data requires at least one category")
-        if not norm:
-            raise ValueError("set_data requires at least one series")
-        for name, values in norm:
-            if len(values) != len(cats):
-                raise ValueError(
-                    f"series {name!r} has {len(values)} values but there are {len(cats)} categories"
-                )
+        cats, norm = validate_chart_data(categories, series)
 
         ncols = 1 + len(norm)
         nrows = 1 + len(cats)

@@ -140,3 +140,111 @@ def test_cli_slide_number_toggle(fake_powerpoint) -> None:  # type: ignore[no-un
     res = CliRunner().invoke(main, ["--json", "slide", "slide-number", "--slide", "1", "--show"])
     assert res.exit_code == 0, res.output
     assert json.loads(res.output)["headers_footers"]["slide_number"]["visible"] is True
+
+
+# -- master scope = "Apply to All" (the 2026-12-14 smoke-test round) --------
+
+
+def test_master_set_fans_out_to_existing_slides(deck) -> None:  # type: ignore[no-untyped-def]
+    # Regression: a master write reported success but no existing slide showed it.
+    n = len(deck.slides)
+    with deck.edit("hf"):
+        out = deck.master.headers_footers.set_footer(text="ACME Corp")
+        deck.master.headers_footers.set_slide_number(True)
+    assert out["applied_to_slides"] == n
+    for slide in deck.slides:
+        hf = slide.headers_footers.read()
+        assert hf["footer"] == {"visible": True, "text": "ACME Corp"}
+        assert hf["slide_number"]["visible"] is True
+    # Layouts too — they are what a slide added later inherits from.
+    for layout in deck.com.SlideMaster.CustomLayouts:
+        assert layout.HeadersFooters.Footer.Text == "ACME Corp"
+
+
+def test_master_only_leaves_slides_alone(deck) -> None:  # type: ignore[no-untyped-def]
+    with deck.edit("hf"):
+        out = deck.master.headers_footers.set_footer(text="ACME", apply_to_all=False)
+    assert out["applied_to_slides"] == 0
+    assert out["footer"]["text"] == "ACME"
+    assert deck.slides[1].headers_footers.read()["footer"]["visible"] is False
+
+
+def test_master_fan_out_skips_title_slides_when_hidden_on_title(  # type: ignore[no-untyped-def]
+    deck,
+) -> None:
+    deck.com.SlideMaster.HeadersFooters.DisplayOnTitleSlide = 0
+    titles = [s.index for s in deck.slides if s.com.Layout == 1]
+    assert titles  # the fixture deck opens with a title slide
+    with deck.edit("hf"):
+        out = deck.master.headers_footers.set_slide_number(True)
+    assert out["applied_to_slides"] == len(deck.slides) - len(titles)
+    assert deck.slides[titles[0]].headers_footers.read()["slide_number"]["visible"] is False
+    # Hiding is never skipped.
+    with deck.edit("hf"):
+        out = deck.master.headers_footers.set_slide_number(False)
+    assert out["applied_to_slides"] == len(deck.slides)
+
+
+def test_apply_to_all_on_a_slide_is_a_value_error(deck) -> None:  # type: ignore[no-untyped-def]
+    with deck.edit("hf"), pytest.raises(ValueError, match="master-scope only"):
+        deck.slides[1].headers_footers.set_footer(text="x", apply_to_all=True)
+    assert deck.slides[1].headers_footers.read()["footer"]["visible"] is False
+
+
+def test_master_read_nulls_text_while_hidden() -> None:
+    # Live, the MASTER returns a hidden date's text (today's date) where a slide
+    # raises; the read gates on visibility so both honor "null while hidden".
+    from types import SimpleNamespace
+
+    from pptlive._headersfooters import HeadersFooters
+
+    hidden = SimpleNamespace(Visible=0, Text="12/14/2026", Format=1, UseFormat=-1)
+    com_hf = SimpleNamespace(
+        Footer=SimpleNamespace(Visible=0, Text="stale"),
+        SlideNumber=SimpleNamespace(Visible=0),
+        DateAndTime=hidden,
+        DisplayOnTitleSlide=-1,
+    )
+    out = HeadersFooters(com_hf).read()
+    assert out["date"]["visible"] is False and out["date"]["text"] is None
+    assert out["footer"]["text"] is None
+    hidden.Visible = -1
+    assert HeadersFooters(com_hf).read()["date"]["text"] == "12/14/2026"
+
+
+def test_batch_master_reports_applied_to_slides(deck, ppt) -> None:  # type: ignore[no-untyped-def]
+    with deck.edit("hf"):
+        out = _edit_core(
+            deck,
+            EditOp.SET_HEADERS_FOOTERS,
+            {"footer_text": "Deck FT", "slide_number_visible": True},
+        )
+    assert out["scope"] == "master" and out["applied_to_slides"] == len(deck.slides)
+    read = _read_core(ppt, ReadOp.HEADERS_FOOTERS, {"slide": 2})
+    assert read["headers_footers"]["footer"] == {"visible": True, "text": "Deck FT"}
+    with deck.edit("hf"):
+        out = _edit_core(
+            deck, EditOp.SET_HEADERS_FOOTERS, {"footer_visible": False, "apply_to_all": False}
+        )
+    assert out["applied_to_slides"] == 0
+    assert _read_core(ppt, ReadOp.HEADERS_FOOTERS, {"slide": 2})["headers_footers"]["footer"][
+        "visible"
+    ]
+
+
+def test_batch_apply_to_all_with_slide_is_rejected(deck) -> None:  # type: ignore[no-untyped-def]
+    with deck.edit("hf"), pytest.raises(ValueError, match="deck-wide only"):
+        _edit_core(
+            deck,
+            EditOp.SET_HEADERS_FOOTERS,
+            {"slide": 1, "footer_text": "x", "apply_to_all": True},
+        )
+
+
+def test_cli_master_set_footer_apply_and_master_only(fake_powerpoint) -> None:  # type: ignore[no-untyped-def]
+    res = CliRunner().invoke(main, ["master", "set-footer", "--text", "Co"])
+    out = json.loads(res.output)
+    assert res.exit_code == 0 and out["applied_to_slides"] > 0
+    assert "applied_to_slides" not in out["headers_footers"]
+    res = CliRunner().invoke(main, ["master", "slide-number", "--hide", "--master-only"])
+    assert json.loads(res.output)["applied_to_slides"] == 0

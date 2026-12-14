@@ -5,6 +5,51 @@ All notable changes to **pptlive** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Fixes from a Claude Desktop smoke test driving the MCP server (2026-12-14),
+pinned live by `scripts/desktop_smoke_spike.py`.
+
+### Fixed
+
+- **A failed chart add no longer leaves an orphan chart.** `add_chart` /
+  `shape_add kind="chart"` validated `categories` / `series` only *after*
+  `AddChart2` had created the chart, so a malformed request raised but left a
+  default-data chart behind (and its data grid could block the next chart add).
+  The data is now validated before anything is created, and a data write that
+  fails afterwards closes the workbook and deletes the half-built chart.
+- **Deck-wide headers / footers now show on existing slides.** A master-scope
+  `set_headers_footers` (and CLI `master set-footer` / `slide-number` /
+  `set-date`) reported success while nothing changed on any slide: PowerPoint does
+  not propagate a master change to existing slides, and new slides inherit from
+  their *layout*. A master-scope set is now PowerPoint's "Apply to All" — master
+  + every layout + every existing slide — and reports `applied_to_slides`.
+  Title-layout slides are skipped when showing an element while "don't show on
+  title slide" is set.
+- **Shape reads no longer leak Office's "mixed" sentinel.** Placeholder / chart /
+  SmartArt `line.weight` and `fill`/`line.transparency` read `-2147483648`; they
+  are now `null`. An invisible or mixed fill/line also reports `color: null`
+  instead of a meaningless `#FFFFFF` / `#000000`.
+- **Master `headers_footers` read returned text for a hidden element** (e.g.
+  today's date for a hidden date). Text is now `null` while hidden at both scopes.
+- `add_chart` resolves the new chart by stable `Shape.Id`, so a chart captured by
+  an empty content placeholder returns the right shape.
+
+### Added
+
+- `series` accepts a list of `{"name", "values"}` objects (the shape `chart read`
+  returns, so a read round-trips into a write), and a malformed `series` now names
+  the expected shape instead of `series 'name' value 'v' is not a number`.
+- `apply_to_all` on `set_headers_footers` / the `HeadersFooters` setters (default
+  on at master scope; `False` / CLI `--master-only` writes the master alone).
+- `submitted` on the `ppt_batch` / `exec` summary, next to `count` (commands that
+  ran), so a batch stopped on error is obvious.
+
+### Changed
+
+- **Behavior change:** a master-scope headers/footers set now also writes every
+  layout and existing slide. Pass `apply_to_all=False` for the old behavior.
+
 ## [0.9.1] — 2026-12-11
 
 A patch release for one breakage: the MCP server stopped starting on fresh
